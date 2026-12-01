@@ -32,6 +32,10 @@ const productSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    pendingImageCleanup: {
+      type: [String],
+      default: [],
+    },
     countInStock: {
       type: Number,
       default: 0,

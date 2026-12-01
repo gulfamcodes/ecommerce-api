@@ -253,6 +253,10 @@ exports.updateProduct = catchAsync(async (req, res, next) => {
       await cloudinary.uploader.destroy(oldImagePublicId);
     } catch (cleanupError) {
       console.error("Old image cleanup failed: ", cleanupError.message);
+
+      await Product.findByIdAndUpdate(product._id, {
+        $addToSet: { pendingImageCleanup: oldImagePublicId },
+      });
     }
   }
 
@@ -282,12 +286,84 @@ exports.deleteProduct = catchAsync(async (req, res, next) => {
     try {
       await cloudinary.uploader.destroy(product.imagePublicId);
     } catch (error) {
-      console.error("Cloudinary image cleanup failed: ");
+      console.error("Cloudinary image cleanup failed: ", error.message);
+
+      await Product.findByIdAndUpdate(product._id, {
+        $addToSet: { pendingImageCleanup: product.imagePublicId },
+      });
     }
   }
 
   res.status(200).json({
     status: "success",
     message: "Product deleted successfully",
+  });
+});
+
+exports.retryPendingImageCleanup = catchAsync(async (req, res, next) => {
+  const BATCH_LIMIT = 50;
+
+  const products = await Product.find({
+    pendingImageCleanup: { $exists: true, $ne: [] },
+  }).select("_id pendingImageCleanup");
+
+  let attempted = 0;
+  let cleaned = 0;
+  let failed = 0;
+
+  const failures = [];
+
+  for (const product of products) {
+    for (const publicId of product.pendingImageCleanup) {
+      if (attempted >= BATCH_LIMIT) break;
+      attempted++;
+      try {
+        const result = await cloudinary.uploader.destroy(publicId);
+        if (result.result === "ok" || result.result === "not found") {
+          const updateResult = await Product.updateOne(
+            {
+              _id: product._id,
+              pendingImageCleanup: publicId,
+            },
+            {
+              $pull: { pendingImageCleanup: publicId },
+            },
+          );
+
+          if (updateResult.modifiedCount === 1) {
+            cleaned++;
+          } else {
+            failed++;
+            failures.push({
+              productId: product._id,
+              publicId,
+              reason:
+                "Image deleted but pending cleanup record was not removed",
+            });
+          }
+        } else {
+          failed++;
+          failures.push({
+            productId: product._id,
+            publicId,
+            reason: `Unexpected Cloudinary result: ${result.result}`,
+          });
+        }
+      } catch (error) {
+        failed++;
+        failures.push({
+          productId: product._id,
+          publicId,
+          reason: error.message,
+        });
+      }
+    }
+    if (attempted >= BATCH_LIMIT) break;
+  }
+
+  res.status(200).json({
+    status: "success",
+    message: "Pending image cleanup retry completed",
+    data: { attempted, cleaned, failed, failures },
   });
 });

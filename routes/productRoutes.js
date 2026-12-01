@@ -7,6 +7,7 @@ const {
   updateProduct,
   deleteProduct,
   getProduct,
+  retryPendingImageCleanup,
 } = require("../controllers/productController");
 const { protect, restrictTo } = require("../middlewares/authMiddleware");
 
@@ -34,5 +35,9 @@ router
     updateProduct,
   )
   .delete(protect, restrictTo("admin"), deleteProduct);
+
+router
+  .route("/cleanup-pending-images")
+  .post(protect, restrictTo("admin"), retryPendingImageCleanup);
 
 module.exports = router;
